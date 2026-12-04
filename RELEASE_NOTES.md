@@ -31,8 +31,12 @@
   webpage" replaces the default upgrade page and can make the module
   unreachable.
 - Build date shown on the main page and in the export.
+- `tools/hf_smartlink.py`: sends the WiFi credentials to a Hi-Flying module in
+  SmartLink mode (factory firmware, no manufacturer app needed), see README.
 - `tools/build.sh`: reproducible build and web upgrade image on Linux/WSL
   (`--setup`, `--name`, `--songs`).
+- `tools/hf_smartlink.py`: sends the WiFi credentials to a Hi-Flying module in
+  SmartLink mode (factory firmware, no manufacturer app needed), see README.
 
 ### Notes
 - The LPB130 code area is 588 KB: the image is checked by `tools/build.sh`

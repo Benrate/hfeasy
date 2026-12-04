@@ -128,3 +128,19 @@ If you upgrade to the latest official firmware, the user/pass is changed to admi
 ## Default module web pages
 
 `web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".
+
+## Putting WiFi on a module in factory state (SmartLink)
+
+A module still running the manufacturer firmware (for example the Chacon 53012 plug) and
+not configured for WiFi can be set up without the manufacturer app, if it is in
+SmartLink mode (press its button until the WiFi LED blinks fast):
+
+```
+python tools/hf_smartlink.py --ssid MyNetwork --password MyKey --local-ip <PC IP on that WiFi>
+```
+
+The PC must be connected by WiFi to the 2.4GHz network. When the LED stops blinking fast the
+module joined it: find its IP in the router, open `http://<IP>/iweb.html` (login `admin` /
+`Lumlink@100` on Chacon units) and upload the HFeasy `*_UPGRADE.bin` with *Upgrade software*.
+See the header of `tools/hf_smartlink.py` for the protocols used (SmartLink v7 multicast,
+Airkiss, SmartLink v3), reverse engineered from the Chacon Home app.
