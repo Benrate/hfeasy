@@ -1,5 +1,35 @@
 # Release notes
 
+## v1.3 (LPB130 build)
+
+**This version is specific to the LPB130 module** (`__LPXX30__` target, SDK 1.52, image sized
+for the LPB130). It has not been built or tested for the other targets. Full details and the
+reasons for each change: [docs/v1.3-lpb130.md](docs/v1.3-lpb130.md).
+
+### Why
+Modules (and a WiFi printer) shown as connected to the WiFi became unreachable from the PCs
+until the router (TP-Link Archer MR600, 2.4GHz) was rebooted. A static ARP entry on the PC
+made them reachable again and the modules were missing from the router's WiFi client list:
+the router stops delivering ARP broadcasts to a WiFi client. A router defect that the
+modules can only work around.
+
+### New
+- **Periodic ARP announcements** (`src/arp.c`): a gratuitous ARP and an ARP request to the
+  gateway, 2 s after the module gets its address and then every *Refresh ARP frequency*
+  (default 5 minutes). Sent by the module, so independent of the broken direction. Static IP
+  and DHCP. Effectiveness on the Archer MR600 not yet proven; a PC whose ARP entry expired
+  (module off for a long time) may still need a permanent entry.
+- **Refresh ARP frequency** on `/config_network`: 1 to 1440 minutes, applied at once, kept in
+  flash and in the exported config (`arp_period`). Stored at the end of the config structure:
+  modules upgraded from v1.2 keep their settings.
+- **`tools/hfeasy_control.html`**: standalone page to drive all the modules (states, bulk
+  ON/OFF, same crontab on the selection, add/edit/remove modules, spinner per module, ARP
+  commands to pin the modules' MAC addresses on the PC). Needs *Enable CORS* ticked and
+  *HTTP auth* unticked on the modules. See the README and the document above.
+
+### Build
+- Image 598 768 / 602 112 bytes (margin 3 344 bytes).
+
 ## v1.2
 
 ### Fixes

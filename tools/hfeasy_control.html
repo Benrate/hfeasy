@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HFeasy - Pilotage des boîtiers</title>
+<!--
+  Page de pilotage de plusieurs boîtiers HFeasy, à ouvrir directement dans un navigateur
+  (double-clic sur le fichier, aucun serveur nécessaire).
+
+  Prérequis sur CHAQUE boîtier (page /config) :
+    - "Enable CORS" coché, sinon le navigateur interdit à cette page de lire les réponses
+      (l'allumage/extinction reste possible, mais l'état et les timers non).
+    - "HTTP auth" décoché : l'authentification Basic force une requête préalable (preflight)
+      que le firmware ne gère pas.
+
+  La liste des boîtiers se gère dans la page (Ajouter / Modifier / Supprimer) et est mémorisée
+  dans le navigateur (localStorage). DEFAULT_DEVICES ci-dessous n'est que la liste initiale.
+-->
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --text: #1d2330; --muted: #6b7385; --line: #dfe3ea;
+    --accent: #0b6bcb; --on: #1f9d55; --off: #6b7385; --bad: #c0392b; --warn: #b7791f;
+    --btn: #eef1f6; --btn-hover: #e1e6ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --panel: #1d222b; --text: #e6e9ef; --muted: #98a1b3; --line: #2e3542;
+      --accent: #4d9bf0; --on: #3ec878; --off: #8b93a5; --bad: #ef6b5b; --warn: #e0a64a;
+      --btn: #2a313d; --btn-hover: #353d4b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  a { color: var(--accent); }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .summary { color: var(--muted); font-size: 14px; }
+  .summary b { color: var(--text); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  button, a.btn { font: inherit; border: 1px solid var(--line); background: var(--btn); color: var(--text);
+           padding: 6px 12px; border-radius: 7px; cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover:not(:disabled), a.btn:hover { background: var(--btn-hover); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--accent); }
+  button.on { background: var(--on); border-color: var(--on); color: #fff; }
+  button.off { background: var(--off); border-color: var(--off); color: #fff; }
+  button.on:hover:not(:disabled), button.off:hover:not(:disabled) { filter: brightness(1.1); }
+  button.small, a.btn.small { padding: 3px 9px; font-size: 13px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .toolbar .sep { flex: 1; }
+  label.inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
+
+  .dev { display: grid; grid-template-columns: 28px minmax(130px, 1.3fr) 110px minmax(120px, 1.6fr) auto;
+         gap: 6px 12px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+  .dev:first-child { border-top: 0; }
+  .dev .name { font-weight: 600; }
+  .dev .sub { font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .dev .msg { font-size: 13px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  .dev .msg.err { color: var(--bad); }
+  .dev .msg.ok { color: var(--on); }
+  .dev .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px;
+           padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); width: fit-content; }
+  .badge::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
+  .badge.on { color: var(--on); } .badge.on::before { background: var(--on); }
+  .badge.off { color: var(--off); }
+  .badge.bad { color: var(--bad); } .badge.bad::before { background: var(--bad); }
+  .badge.warn { color: var(--warn); } .badge.warn::before { background: var(--warn); }
+  .badge.wait::before { background: var(--line); animation: pulse 1s infinite alternate; }
+  @keyframes pulse { to { opacity: .2; } }
+  .dev.busy .badge { opacity: .6; }
+  .st { display: flex; align-items: center; gap: 8px; }
+  .spin { display: none; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent);
+          border-radius: 50%; animation: rot .8s linear infinite; flex: none; }
+  .dev.loading .spin { display: inline-block; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+
+  textarea { width: 100%; min-height: 150px; font: 14px/1.5 ui-monospace, Consolas, monospace; background: var(--bg);
+             color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 8px; resize: vertical; }
+  select { font: inherit; background: var(--btn); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 6px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .hint code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  .counter.bad { color: var(--bad); font-weight: 600; }
+  .results { margin-top: 12px; font-size: 14px; }
+  .results .r { padding: 6px 0; border-top: 1px solid var(--line); }
+  .results .r:first-child { border-top: 0; }
+  .results pre { margin: 4px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
+  .results .ok { color: var(--on); } .results .err { color: var(--bad); }
+  .banner { border: 1px solid var(--warn); color: var(--warn); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; font-size: 14px; display: none; }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+           padding: 16px; width: min(92vw, 380px); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog label { display: block; margin-bottom: 10px; font-size: 14px; color: var(--muted); }
+  dialog input { display: block; width: 100%; margin-top: 3px; font: inherit; color: var(--text); background: var(--bg);
+                 border: 1px solid var(--line); border-radius: 7px; padding: 7px; }
+  #arpDlg { width: min(94vw, 680px); }
+  dialog .err { color: var(--bad); font-size: 13px; min-height: 18px; margin-bottom: 8px; }
+
+  @media (max-width: 680px) {
+    .dev { grid-template-columns: 28px 1fr auto; }
+    .dev .msg { grid-column: 2 / -1; }
+    .dev .acts { grid-column: 2 / -1; justify-content: flex-start; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Boîtiers HFeasy</h1>
+    <div class="toolbar">
+      <span class="summary" id="summary"></span>
+      <label class="inline"><input type="checkbox" id="auto"> Actualisation auto</label>
+      <button id="refreshAll">Actualiser</button>
+    </div>
+  </header>
+
+  <div class="banner" id="offBanner">
+    <b>Boîtier(s) hors ligne ?</b> Sur ce réseau (routeur TP-Link Archer MR600, Wi-Fi 2.4&nbsp;GHz), la machine d'où vous
+    ouvrez cette page n'arrive parfois plus à résoudre l'adresse ARP d'un boîtier, alors qu'il se croit connecté au Wi-Fi.<br>
+    Cliquez sur <b>ARP</b> sur la ligne du boîtier (ou <b>Commandes ARP</b> pour tous), puis collez la commande
+    <b>sur cette même machine</b> (PowerShell administrateur sous Windows) et actualisez. Choisissez son système dans la liste
+    à côté du bouton. <i>Android sans root : impossible.</i>
+  </div>
+
+  <div class="banner" id="blockBanner"></div>
+
+  <div class="banner" id="corsBanner">
+    Certains boîtiers répondent mais le navigateur bloque la lecture de leur réponse : cochez
+    <b>Enable CORS</b> dans la page <code>/config</code> de ces boîtiers (et laissez <b>HTTP auth</b> décoché).
+  </div>
+
+  <div class="banner" id="storeBanner">
+    Le navigateur refuse de mémoriser des données pour cette page : la liste des boîtiers modifiée
+    sera perdue à la fermeture.
+  </div>
+
+  <section class="panel">
+    <div class="toolbar" style="margin-bottom:6px">
+      <label class="inline"><input type="checkbox" id="selAll"> Tout sélectionner</label>
+      <span class="summary" id="selCount"></span>
+      <span class="sep"></span>
+      <button class="on" id="bulkOn" disabled>Allumer la sélection</button>
+      <button class="off" id="bulkOff" disabled>Éteindre la sélection</button>
+      <select id="arpOs" title="Système de la machine d'où vous ouvrez cette page"></select>
+      <button id="arpAll" title="Copier les commandes ARP de tous les boîtiers ayant une MAC">Commandes ARP</button>
+      <button id="addBtn">+ Ajouter un boîtier</button>
+    </div>
+    <div id="list"></div>
+    <p class="hint" id="empty" style="display:none">Aucun boîtier : cliquez sur « Ajouter un boîtier ».</p>
+  </section>
+
+  <section class="panel">
+    <h2>Programmation (crontab) de la sélection</h2>
+    <div class="toolbar" style="margin-bottom:8px">
+      <label class="inline">Charger depuis&nbsp;
+        <select id="loadFrom"></select>
+      </label>
+      <button id="loadBtn">Charger</button>
+      <span class="sep"></span>
+      <button id="readBtn" disabled>Lire la sélection</button>
+    </div>
+    <textarea id="cron" spellcheck="false" placeholder="0 0 7 * * 1-5 :on&#10;0 0 9 * * 1-5 :off"></textarea>
+    <p class="hint">
+      <span class="counter" id="cronCount"></span> · Une ligne par action :
+      <code>secondes minutes heures jour mois jour_semaine :action</code>, actions <code>on</code> <code>off</code> <code>tog</code>.
+      Heures = UTC + fuseau de la page NTP du boîtier. Exemple : <code>0 30 7 * * 1-5 :on</code>.
+    </p>
+    <div class="toolbar" style="margin-top:10px">
+      <button class="primary" id="applyBtn" disabled>Appliquer aux boîtiers sélectionnés</button>
+      <span class="hint" id="applyHint" style="margin:0"></span>
+    </div>
+    <div class="results" id="results"></div>
+  </section>
+</main>
+
+<dialog id="arpDlg">
+  <h2>Commandes ARP</h2>
+  <p class="hint" id="arpWhere" style="margin:0 0 8px"></p>
+  <textarea id="arpText" readonly wrap="off" spellcheck="false" style="min-height:0"></textarea>
+  <div class="err" id="arpSkipped" style="margin-top:6px;color:var(--warn)"></div>
+  <div class="toolbar" style="justify-content:flex-end;margin-top:8px">
+    <span class="hint" id="arpStatus" style="margin:0 auto 0 0"></span>
+    <button id="arpCopy" class="primary">Copier</button>
+    <button id="arpClose">Fermer</button>
+  </div>
+</dialog>
+
+<dialog id="dlg">
+  <form id="devForm" autocomplete="off">
+    <h2 id="dlgTitle"></h2>
+    <label>Nom *<input id="fName" required maxlength="40"></label>
+    <label>Adresse IP *<input id="fIp" required placeholder="192.168.0.240"></label>
+    <label>Port <input id="fPort" inputmode="numeric" placeholder="8080 par défaut"></label>
+    <label>Adresse MAC <input id="fMac" placeholder="facultatif"></label>
+    <div class="err" id="dlgErr" role="alert"></div>
+    <div class="toolbar" style="justify-content:flex-end">
+      <button type="button" id="dlgCancel">Annuler</button>
+      <button type="submit" class="primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+
+/* ---- Configuration ------------------------------------------------------------------ */
+const PORT = 8080;               // port de l'interface HFeasy (le port 80 redirige vers 8080)
+const POLL_OK_MS = 8000;         // intervalle d'actualisation d'un boîtier qui répond
+const POLL_KO_MAX_MS = 30000;    // intervalle maximal pour un boîtier hors ligne (backoff)
+const TIMEOUT_MS = 4000;         // délai maximal d'une requête
+const CRON_MAX = 299;            // TIMER_CRON_MAX - 1 dans le firmware
+
+const DEFAULT_DEVICES = [
+  { name: "RDC Salon",   ip: "192.168.0.231", mac: "98 D8 63 03 1B 0A" },
+  { name: "1er étage",   ip: "192.168.0.232", mac: "98 D8 63 03 22 52" },
+  { name: "Piscine",     ip: "192.168.0.233", mac: "F0 FE 6B FD 56 A8" },
+  { name: "Garage ext.", ip: "192.168.0.234", mac: "98 D8 63 03 46 B4" },
+  { name: "Cuisine",     ip: "192.168.0.235", mac: "98 D8 63 03 3F 0C" },
+  { name: "Bureau",      ip: "192.168.0.236", mac: "98 D8 63 03 53 4E" },
+  { name: "RDC Sapin",   ip: "192.168.0.237", mac: "98 D8 63 03 19 9C" },
+  { name: "SSol",        ip: "192.168.0.238", mac: "98 D8 63 03 47 76" },
+];
+let DEVICES = [];
+
+/* ---- Utilitaires -------------------------------------------------------------------- */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+const base = d => `http://${d.ip}:${d.port || PORT}`;
+const newId = () => Math.random().toString(36).slice(2, 10);
+
+function saveDevices() {
+  store.set("devices", JSON.stringify(DEVICES.map(({ id, name, ip, port, mac }) => ({ id, name, ip, port, mac }))));
+}
+function loadDevices() {
+  try { const l = JSON.parse(store.get("devices")); if (Array.isArray(l)) return l.filter(d => d && d.name && d.ip); } catch (e) {}
+  return DEFAULT_DEVICES.map(d => ({ ...d }));
+}
+function storageWorks() {
+  try { localStorage.setItem("t", "1"); localStorage.removeItem("t"); return true; } catch (e) { return false; }
+}
+
+/* Requête vers un boîtier, avec délai maximal. */
+async function hf(d, path, opts = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), opts.timeout || TIMEOUT_MS);
+  try {
+    const init = { method: opts.method || "GET", cache: "no-store", signal: ctl.signal, mode: opts.mode || "cors" };
+    if (opts.body !== undefined) {
+      init.body = opts.body;
+      init.headers = { "Content-Type": "application/x-www-form-urlencoded" }; // pas de preflight
+    }
+    const r = await fetch(base(d) + path, init);
+    return opts.mode === "no-cors" ? "" : await r.text();
+  } finally { clearTimeout(t); }
+}
+
+/* Le serveur d'un boîtier ne traite qu'une requête à la fois (et dort 1 s après chacune) :
+   une file par boîtier, les boîtiers entre eux restent indépendants. */
+function run(d, fn) {
+  d.pending++;                       // alimente le spinner de la ligne
+  render(d);
+  const p = d.q.then(fn);
+  d.q = p.catch(() => {});
+  const done = () => { d.pending--; render(d); };
+  p.then(done, done);
+  return p;
+}
+
+/* ---- État --------------------------------------------------------------------------- */
+function resetState(d) {
+  d.status = "wait";     // wait | on | off | offline | cors
+  d.fails = 0;
+  d.msg = ""; d.msgKind = "";
+  d.gen = (d.gen || 0) + 1;   // invalide les réponses encore en vol après une modification
+}
+function initDevice(d) {
+  d.id = d.id || newId();
+  d.q = Promise.resolve();
+  d.busy = 0;
+  d.pending = 0;   // requêtes en attente de réponse (file comprise)
+  d.removed = false;
+  resetState(d);
+}
+
+function setStatus(d, st) {
+  d.status = st;
+  if (st === "offline" || st === "cors") d.fails++; else d.fails = 0;
+  render(d);
+  updateSummary();
+}
+function setMsg(d, text, kind = "") { d.msg = text; d.msgKind = kind; render(d); }
+
+function parseState(txt) {
+  const j = JSON.parse(txt);
+  return String(j.relay_status) === "1" ? "on" : "off";
+}
+
+/* Lecture de l'état. En cas d'échec, une requête "no-cors" distingue un boîtier hors ligne
+   d'un boîtier qui répond mais dont le CORS est désactivé. */
+function refresh(d) {
+  return run(d, async () => {
+    if (d.removed) return;
+    const gen = d.gen;
+    let st;
+    try {
+      st = parseState(await hf(d, "/state"));
+    } catch (e) {
+      let reachable = false;
+      try { await hf(d, "/state", { mode: "no-cors" }); reachable = true; } catch (e2) {}
+      st = reachable ? "cors" : "offline";
+    }
+    if (!d.removed && gen === d.gen) setStatus(d, st);
+  });
+}
+
+/* Commande On/Off. Sans CORS, la commande part quand même (réponse illisible). */
+function setPower(d, on) {
+  return run(d, async () => {
+    d.busy++; render(d);
+    try {
+      try {
+        const st = parseState(await hf(d, `/state?sw=${on ? 1 : 0}`));
+        setMsg(d, on ? "Allumé" : "Éteint", "ok");
+        setStatus(d, st);
+      } catch (e) {
+        await hf(d, `/state?sw=${on ? 1 : 0}`, { mode: "no-cors" });   // lève si injoignable
+        setMsg(d, "Commande envoyée, état illisible (CORS désactivé)", "err");
+        setStatus(d, "cors");
+      }
+      return true;
+    } catch (e) {
+      setStatus(d, "offline");
+      setMsg(d, "Pas de réponse", "err");
+      return false;
+    } finally { d.busy--; render(d); }
+  });
+}
+
+function togglePower(d) { return setPower(d, d.status !== "on"); }
+
+/* ---- Interrogation continue --------------------------------------------------------- */
+let auto = false;   // actualisation périodique désactivée par défaut (une lecture a lieu à l'ouverture)
+async function pollLoop(d, i) {
+  await sleep(i * 250);                      // départs échelonnés
+  await refresh(d);                          // lecture initiale, même sans actualisation auto
+  while (!d.removed) {
+    const wait = d.fails === 0 ? POLL_OK_MS
+               : Math.min(POLL_KO_MAX_MS, POLL_OK_MS * Math.pow(1.6, d.fails));
+    await sleep(wait * (0.9 + Math.random() * 0.2));
+    if (auto && !document.hidden && !d.removed) await refresh(d);
+  }
+}
+
+/* ---- Rendu -------------------------------------------------------------------------- */
+const LABEL = { wait: "…", on: "ON", off: "OFF", offline: "Hors ligne", cors: "CORS bloqué" };
+const CLASS = { wait: "wait", on: "on", off: "off", offline: "bad", cors: "warn" };
+
+function buildRow(d) {
+  const row = document.createElement("div");
+  row.className = "dev";
+  row.innerHTML = `
+    <input type="checkbox" class="sel" aria-label="Sélectionner">
+    <div><div class="name"></div><div class="sub"></div></div>
+    <div class="st"><span class="badge"></span><span class="spin" title="En attente de la réponse du boîtier"></span></div>
+    <div class="msg"></div>
+    <div class="acts">
+      <button class="small on">On</button>
+      <button class="small off">Off</button>
+      <button class="small tg">Inverser</button>
+      <button class="small tm">Timer</button>
+      <a class="btn small" target="_blank" rel="noopener">Ouvrir</a>
+      <button class="small arp" title="Copier la commande ARP de ce boîtier (à exécuter sur la machine d'où vous ouvrez cette page)">ARP</button>
+      <button class="small ed">Modifier</button>
+      <button class="small del">Supprimer</button>
+    </div>`;
+  d.row = row;
+  renderInfo(d);
+  row.querySelector(".sel").checked = store.get("sel:" + d.id) === "1";
+  row.querySelector(".sel").onchange = e => { store.set("sel:" + d.id, e.target.checked ? "1" : "0"); updateSel(); };
+  row.querySelector(".arp").onclick = () => copyArp([d]);
+  row.querySelector(".ed").onclick = () => openDialog(d);
+  row.querySelector(".del").onclick = () => deleteDevice(d);
+  row.querySelector(".on").onclick = () => setPower(d, true);
+  row.querySelector(".off").onclick = () => setPower(d, false);
+  row.querySelector(".tg").onclick = () => togglePower(d);
+  row.querySelector(".tm").onclick = () => loadCron(d);
+  return row;
+}
+
+/* Commande ARP : fixe l'adresse MAC du boîtier dans le cache ARP de la machine d'où l'on
+   ouvre cette page, ce qui évite la requête ARP en diffusion que le routeur ne délivre parfois
+   plus. Une page web ne peut pas le faire elle-même : on copie la commande, à exécuter sur
+   cette machine (PC, ou téléphone Android rooté). */
+const ARP_OS = {
+  // PowerShell plutôt que "arp -s" : avec plusieurs interfaces (VPN, WSL, Hyper-V...) arp -s peut
+  // ranger l'entrée sur la mauvaise ; ici l'interface est celle qui sert réellement à joindre le boîtier.
+  windows: { label: "Windows (PowerShell)", where: "dans PowerShell lancé en administrateur, sur le PC",
+             line: (ip, mac) => {
+               const m = mac.replace(/:/g, "-");
+               return "$i=(Find-NetRoute -RemoteIPAddress " + ip + " | Select-Object -First 1).InterfaceIndex; "
+                 + "Remove-NetNeighbor -IPAddress " + ip + " -InterfaceIndex $i -Confirm:$false -ErrorAction SilentlyContinue; "
+                 + "New-NetNeighbor -IPAddress " + ip + " -LinkLayerAddress " + m + " -InterfaceIndex $i -State Permanent";
+             } },
+  unix:    { label: "Linux / macOS", where: "dans un terminal du PC (sudo)",
+             line: (ip, mac) => `sudo arp -s ${ip} ${mac}` },
+  android: { label: "Android (root)", where: "dans un terminal du téléphone (Termux, accès root requis)",
+             line: (ip, mac) => `su -c "ip neigh replace ${ip} lladdr ${mac} dev wlan0 nud permanent"` },
+};
+
+function arpLine(d, os) {
+  const hex = (d.mac || "").replace(/[^0-9a-fA-F]/g, "");
+  if (hex.length !== 12 || !IPV4.test(d.ip)) return null;
+  return ARP_OS[os].line(d.ip, hex.match(/../g).join(":").toLowerCase());
+}
+
+/* Affiche les commandes dans un panneau (pas de popup du navigateur, souvent bloqué) */
+function copyArp(devs) {
+  const os = $("arpOs").value, o = ARP_OS[os];
+  const lines = devs.map(d => arpLine(d, os)).filter(Boolean);
+  const skipped = devs.length - lines.length;
+  $("arpWhere").textContent = `À exécuter sur la machine d'où vous ouvrez cette page : ${o.where}.`;
+  $("arpSkipped").textContent = lines.length
+    ? (skipped ? `${skipped} boîtier(s) ignoré(s) : adresse MAC absente ou invalide (voir « Modifier »).` : "")
+    : "Aucune commande : adresse MAC absente ou invalide (renseignez-la avec « Modifier »).";
+  // ligne vide finale : une fois collé dans la console, la dernière commande s'exécute aussi
+  $("arpText").value = lines.length ? lines.join("\n") + "\n\n" : "";
+  $("arpText").rows = Math.min(Math.max(lines.length, 2), 10);
+  $("arpCopy").disabled = !lines.length;
+  $("arpStatus").textContent = "";
+  $("arpDlg").showModal();
+  $("arpText").focus();
+  $("arpText").select();
+}
+
+async function arpCopy() {
+  const t = $("arpText");
+  t.focus(); t.select();
+  let ok = false;
+  try { await navigator.clipboard.writeText(t.value); ok = true; } catch (e) {}
+  if (!ok) { try { ok = document.execCommand("copy"); } catch (e) {} }
+  $("arpStatus").textContent = ok ? "Copié dans le presse-papiers." : "Copie automatique impossible : faites Ctrl+C (le texte est sélectionné).";
+}
+
+function renderInfo(d) {
+  d.row.querySelector(".name").textContent = d.name;
+  d.row.querySelector(".sub").textContent = d.ip + (d.port ? ":" + d.port : "") + (d.mac ? " · " + d.mac : "");
+  d.row.querySelector("a").href = base(d) + "/";
+}
+
+function render(d) {
+  const b = d.row.querySelector(".badge");
+  b.className = "badge " + CLASS[d.status];
+  b.textContent = LABEL[d.status];
+  const m = d.row.querySelector(".msg");
+  m.textContent = d.msg;
+  m.className = "msg " + d.msgKind;
+  d.row.classList.toggle("busy", d.busy > 0);
+  d.row.classList.toggle("loading", d.pending > 0);
+}
+
+/* Si TOUS les boîtiers sont hors ligne alors qu'ils répondent depuis un autre appareil, c'est
+   presque toujours le navigateur qui bloque l'accès au réseau local, pas le réseau. */
+function blockText() {
+  const origin = location.protocol === "file:" ? "un fichier local (file://)" : location.origin || location.protocol;
+  let t = "Tous les boîtiers sont hors ligne. Page ouverte depuis : " + origin + ". ";
+  if (location.protocol === "https:") {
+    t += "Une page HTTPS n'a pas le droit d'appeler des boîtiers en HTTP (contenu mixte) : ouvrez-la depuis un fichier local "
+       + "ou une adresse http://, pas depuis un lien https (Drive, hébergement web...).";
+  } else {
+    t += "Si les boîtiers s'ouvrent pourtant directement dans le navigateur, c'est que celui-ci bloque cette page : "
+       + "ouvrez-la dans le navigateur lui-même (pas dans un lecteur intégré de Drive, d'une messagerie ou d'un gestionnaire de fichiers), "
+       + "autorisez l'accès au réseau local dans les paramètres du site si le navigateur le propose (Chrome récent), "
+       + "ou essayez un autre navigateur (Firefox).";
+  }
+  return t;
+}
+
+function updateSummary() {
+  const n = s => DEVICES.filter(d => d.status === s).length;
+  $("summary").innerHTML = `<b>${n("on")}</b> allumé(s) · <b>${n("off")}</b> éteint(s) · <b>${n("offline")}</b> hors ligne`
+    + (n("cors") ? ` · <b>${n("cors")}</b> CORS bloqué` : "");
+  $("corsBanner").style.display = n("cors") ? "block" : "none";
+  $("offBanner").style.display = n("offline") ? "block" : "none";
+  const allOff = DEVICES.length > 1 && n("offline") === DEVICES.length;
+  $("blockBanner").style.display = allOff ? "block" : "none";
+  if (allOff) $("blockBanner").textContent = blockText();
+}
+
+const selected = () => DEVICES.filter(d => d.row.querySelector(".sel").checked);
+function updateSel() {
+  const s = selected();
+  $("selCount").textContent = `${s.length} sélectionné(s) sur ${DEVICES.length}`;
+  $("empty").style.display = DEVICES.length ? "none" : "block";
+  $("selAll").checked = DEVICES.length > 0 && s.length === DEVICES.length;
+  $("selAll").indeterminate = s.length > 0 && s.length < DEVICES.length;
+  ["bulkOn", "bulkOff", "applyBtn", "readBtn"].forEach(id => $(id).disabled = s.length === 0);
+  $("applyBtn").textContent = s.length ? `Appliquer aux ${s.length} boîtier(s) sélectionné(s)` : "Appliquer aux boîtiers sélectionnés";
+}
+
+/* ---- Actions de masse On / Off ------------------------------------------------------ */
+async function bulkPower(on) {
+  const s = selected();
+  if (!s.length) return;
+  $("bulkOn").disabled = $("bulkOff").disabled = true;
+  await Promise.allSettled(s.map(d => setPower(d, on)));
+  updateSel();
+}
+
+/* ---- Crontab ------------------------------------------------------------------------ */
+const CRON_LINE = /^[\d*\/,\-]+(\s+[\d*\/,\-]+){5}\s*:\s*(on(,\d+)?|off|tog)$/i;
+
+function cronLines(text) {
+  return text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+}
+function cronValidate() {
+  const lines = cronLines($("cron").value);
+  const len = lines.join("\n").length;
+  const bad = lines.filter(l => !CRON_LINE.test(l));
+  const c = $("cronCount");
+  c.textContent = `${len}/${CRON_MAX} caractères`;
+  c.className = "counter" + (len > CRON_MAX ? " bad" : "");
+  return { lines, len, bad };
+}
+
+function parseTimerPage(html) {
+  const m = /<textarea[^>]*>([\s\S]*?)<\/textarea>/i.exec(html);
+  if (!m) throw new Error("page /timer inattendue");
+  const t = /System time:\s*([^<]*)</i.exec(html);
+  return { cron: m[1].replace(/\r/g, "").trim(), time: t ? t[1].trim() : "" };
+}
+
+function addResult(parent, d, ok, text, pre) {
+  const r = document.createElement("div");
+  r.className = "r";
+  const h = document.createElement("span");
+  h.className = ok ? "ok" : "err";
+  h.textContent = `${ok ? "✓" : "✗"} ${d.name} `;
+  r.append(h, document.createTextNode(text || ""));
+  if (pre !== undefined) { const p = document.createElement("pre"); p.textContent = pre || "(vide)"; r.append(p); }
+  parent.append(r);
+}
+
+function readCron(d) {
+  return run(d, async () => parseTimerPage(await hf(d, "/timer")));
+}
+
+async function loadCron(d) {
+  setMsg(d, "Lecture du timer…");
+  try {
+    const t = await readCron(d);
+    $("cron").value = t.cron;
+    $("loadFrom").value = d.id;
+    cronValidate();
+    setMsg(d, "Timer chargé dans l'éditeur", "ok");
+    $("cron").scrollIntoView({ behavior: "smooth", block: "center" });
+  } catch (e) { setMsg(d, "Lecture du timer impossible", "err"); }
+}
+
+async function readSelected() {
+  const s = selected(), res = $("results");
+  res.textContent = "";
+  $("readBtn").disabled = true;
+  await Promise.allSettled(s.map(async d => {
+    try { const t = await readCron(d); addResult(res, d, true, t.time ? `(heure boîtier : ${t.time})` : "", t.cron); }
+    catch (e) { addResult(res, d, false, "pas de réponse ou CORS bloqué"); }
+  }));
+  updateSel();
+}
+
+async function applyCron() {
+  const s = selected();
+  const { lines, len, bad } = cronValidate();
+  if (!s.length) return;
+  if (len > CRON_MAX) { alert(`Crontab trop longue : ${len} caractères pour ${CRON_MAX} au maximum.`); return; }
+  if (bad.length) { alert("Ligne(s) invalide(s) :\n\n" + bad.join("\n")); return; }
+  const what = lines.length ? `${lines.length} ligne(s) de programmation` : "une programmation VIDE (supprime tous les timers)";
+  if (!confirm(`Remplacer la crontab de ${s.length} boîtier(s) par ${what} ?\n\n` + s.map(d => "• " + d.name).join("\n"))) return;
+
+  const res = $("results"), btn = $("applyBtn");
+  res.textContent = "";
+  btn.disabled = true;
+  const body = "cron=" + encodeURIComponent(lines.join("\n"));
+  await Promise.allSettled(s.map(d => run(d, async () => {
+    d.busy++; render(d); setMsg(d, "Envoi du timer…");
+    try {
+      // la réponse du POST contient la crontab relue par le boîtier : elle sert de vérification
+      const got = parseTimerPage(await hf(d, "/timer", { method: "POST", body, timeout: 8000 }));
+      const same = JSON.stringify(cronLines(got.cron)) === JSON.stringify(lines);
+      if (same) { setMsg(d, "Timer appliqué", "ok"); addResult(res, d, true, "appliqué et vérifié"); }
+      else { setMsg(d, "Timer différent après envoi", "err"); addResult(res, d, false, "le boîtier a relu autre chose :", got.cron); }
+    } catch (e) {
+      setMsg(d, "Échec de l'envoi du timer", "err");
+      addResult(res, d, false, "pas de réponse ou CORS bloqué");
+    } finally { d.busy--; render(d); }
+  })));
+  updateSel();
+}
+
+/* ---- Gestion de la liste des boîtiers ----------------------------------------------- */
+const list = $("list");
+
+function rebuildLoadFrom() {
+  const cur = $("loadFrom").value;
+  $("loadFrom").textContent = "";
+  DEVICES.forEach(d => $("loadFrom").append(new Option(d.name, d.id)));
+  if (DEVICES.some(d => d.id === cur)) $("loadFrom").value = cur;
+}
+
+function addDevice(d) {
+  initDevice(d);
+  DEVICES.push(d);
+  list.append(buildRow(d));
+  render(d);
+  pollLoop(d, 0);
+}
+
+function deleteDevice(d) {
+  if (!confirm(`Supprimer le boîtier « ${d.name} » (${d.ip}) de la liste ?\n\nLe boîtier lui-même n'est pas modifié.`)) return;
+  d.removed = true;
+  d.row.remove();
+  DEVICES.splice(DEVICES.indexOf(d), 1);
+  store.set("sel:" + d.id, "0");
+  saveDevices(); rebuildLoadFrom(); updateSummary(); updateSel();
+}
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+let editing = null;
+
+function openDialog(d) {
+  editing = d || null;
+  $("dlgTitle").textContent = d ? "Modifier le boîtier" : "Ajouter un boîtier";
+  $("fName").value = d ? d.name : "";
+  $("fIp").value = d ? d.ip : "";
+  $("fPort").value = d && d.port ? d.port : "";
+  $("fMac").value = d ? d.mac || "" : "";
+  $("dlgErr").textContent = "";
+  $("dlg").showModal();
+  $("fName").focus();
+}
+
+$("devForm").onsubmit = e => {
+  e.preventDefault();
+  $("dlgErr").textContent = "";
+  const name = $("fName").value.trim(), ip = $("fIp").value.trim();
+  const portTxt = $("fPort").value.trim(), mac = $("fMac").value.trim();
+  const err = m => { $("dlgErr").textContent = m; };
+  if (!name) return err("Le nom est obligatoire.");
+  if (!ip) return err("L'adresse IP est obligatoire.");
+  const m = IPV4.exec(ip);
+  if (m ? m.slice(1).some(o => +o > 255) : !HOST.test(ip)) return err("Adresse IP (ou nom d'hôte) invalide.");
+  let port = 0;
+  if (portTxt) {
+    port = +portTxt;
+    if (!/^\d+$/.test(portTxt) || port < 1 || port > 65535) return err("Port invalide (1 à 65535).");
+    if (port === PORT) port = 0;
+  }
+  if (DEVICES.some(o => o !== editing && o.ip === ip && (o.port || PORT) === (port || PORT)))
+    return err("Un boîtier avec cette adresse existe déjà.");
+
+  if (editing) {
+    const d = editing;
+    const moved = d.ip !== ip || (d.port || 0) !== port;
+    Object.assign(d, { name, ip, port, mac });
+    renderInfo(d);
+    if (moved) { resetState(d); render(d); updateSummary(); refresh(d); }
+  } else {
+    const d = { name, ip, port, mac };
+    addDevice(d);
+  }
+  saveDevices(); rebuildLoadFrom(); updateSel();
+  $("dlg").close();
+};
+$("dlgCancel").onclick = () => $("dlg").close();
+$("addBtn").onclick = () => openDialog(null);
+$("arpAll").onclick = () => copyArp(DEVICES);
+$("arpCopy").onclick = arpCopy;
+$("arpClose").onclick = () => $("arpDlg").close();
+Object.entries(ARP_OS).forEach(([k, o]) => $("arpOs").append(new Option(o.label, k)));
+$("arpOs").value = ARP_OS[store.get("arpOs")] ? store.get("arpOs") : "windows";
+$("arpOs").onchange = () => store.set("arpOs", $("arpOs").value);
+
+/* ---- Démarrage ---------------------------------------------------------------------- */
+DEVICES = loadDevices();
+DEVICES.forEach(initDevice);
+DEVICES.forEach(d => list.append(buildRow(d)));
+DEVICES.forEach(render);
+rebuildLoadFrom();
+updateSummary();
+updateSel();
+if (!storageWorks()) $("storeBanner").style.display = "block";
+
+$("selAll").onchange = e => {
+  DEVICES.forEach(d => { d.row.querySelector(".sel").checked = e.target.checked; store.set("sel:" + d.id, e.target.checked ? "1" : "0"); });
+  updateSel();
+};
+$("bulkOn").onclick = () => bulkPower(true);
+$("bulkOff").onclick = () => bulkPower(false);
+$("refreshAll").onclick = () => DEVICES.forEach(refresh);
+$("auto").onchange = e => { auto = e.target.checked; if (auto) DEVICES.forEach(refresh); };
+$("loadBtn").onclick = () => { const d = DEVICES.find(d => d.id === $("loadFrom").value); if (d) loadCron(d); };
+$("readBtn").onclick = readSelected;
+$("applyBtn").onclick = applyCron;
+$("cron").oninput = cronValidate;
+$("cron").value = store.get("cron") || "";
+$("cron").addEventListener("input", () => store.set("cron", $("cron").value));
+cronValidate();
+document.addEventListener("visibilitychange", () => { if (!document.hidden && auto) DEVICES.forEach(refresh); });
+
+DEVICES.forEach(pollLoop);
+</script>
+</body>
+</html>

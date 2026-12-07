@@ -1,6 +1,11 @@
 # hfeasy
 Firmware for devices using the HF-LPx100 or LPB130 modules.
 
+> **This fork's current version (v1.3) is specific to the LPB130 module.** It adds periodic ARP
+> announcements (workaround for a WiFi router that stops delivering ARP broadcasts) and a
+> control page for several modules. It has not been built or tested for the other targets.
+> What changed and why: [docs/v1.3-lpb130.md](docs/v1.3-lpb130.md), [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
 You can contribute to this project by:
 - Developing code and submit PR's
 - Posting photos/info to support new devices
@@ -128,6 +133,21 @@ If you upgrade to the latest official firmware, the user/pass is changed to admi
 ## Default module web pages
 
 `web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".
+
+## Controlling several modules from one page (v1.3, LPB130)
+
+`tools/hfeasy_control.html` is a standalone page (open the file in a browser, no server) that
+lists your modules with their ON/OFF state and lets you turn the selected modules on/off or
+apply the same crontab to all of them. Modules are added, edited and removed from the page.
+On every module, in `/config`, tick **Enable CORS** and leave **HTTP auth** unticked.
+
+If a module stops answering although it shows as connected to the WiFi (seen with a TP-Link
+Archer MR600 on 2.4GHz: the router no longer delivers ARP broadcasts to the client), v1.3
+announces itself by ARP every 5 minutes (`/config_network`, *Refresh ARP frequency*, 1 to 1440
+minutes), and the page generates the commands that pin the modules' MAC addresses on the PC
+you open it from (*ARP* / *Commandes ARP*).
+
+All the details (design, limits, Android, upgrade procedure): [docs/v1.3-lpb130.md](docs/v1.3-lpb130.md).
 
 ## Putting WiFi on a module in factory state (SmartLink)
 

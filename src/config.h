@@ -63,6 +63,10 @@ struct hfeasy_config {
 
 	/* continuation of cron, at the end so that the stored layout is unchanged */
 	char      cron_more[200];
+
+	/* period of the ARP announcements, in minutes (see arp.c): at the end so that the
+	 * stored layout is unchanged; 0 or out of range (unwritten flash) = default */
+	uint16_t  arp_period;
 };
 
 struct hfeasy_state {

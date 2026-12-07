@@ -23,10 +23,11 @@
 #include "i2c.h"
 #include "dimmer.h"
 #include "network.h"
+#include "arp.h"
 
 
 #define HFEASY_VERSION_MAJOR	1
-#define HFEASY_VERSION_MINOR	2
+#define HFEASY_VERSION_MINOR	3
 
 
 enum {

@@ -128,6 +128,7 @@ static const struct import_field import_fields[] = {
 	FLD("debounce_time", F_U32, debounce_time),
 	FLD("recovery_count", F_U8, recovery_count),
 	FLD("pwron_state", F_U8, pwron_state),
+	FLD("arp_period", F_U16, arp_period),
 	FLD("tz", F_INT, tz),
 	FLD("countdown_off", F_TIME, countdown[0]),
 	FLD("countdown_on", F_TIME, countdown[1]),

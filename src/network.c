@@ -159,7 +159,7 @@ static const char *config_page_network =
 	"<TR><TD>IP address<TD><input id=\"iip\" type=\"text\" name=\"ip\" value=\"%s\">"\
 	"<TR><TD>Subnet mask<TD><input id=\"imask\" type=\"text\" name=\"mask\" value=\"%s\">"\
 	"<TR><TD>Gateway<TD><input id=\"igw\" type=\"text\" name=\"gw\" value=\"%s\">"\
-	"<TR><TD>DNS<TD><input id=\"idns\" type=\"text\" name=\"dns\" value=\"%s\">"\
+	"<TR><TD>DNS<TD><input id=\"idns\" type=\"text\" name=\"dns\" value=\"%s\">"	"<TR><TD>Refresh ARP frequency<TD>every <input type=\"text\" name=\"arp\" value=\"%d\" size=\"5\"> minutes (1-1440, default 5)"\
 	"</table><input type=\"submit\" value=\"Apply\" name=\"apply\"></form>"\
 	"<script type=\"text/javascript\">"\
 	"function check() {"\
@@ -191,6 +191,13 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 
 	ret = httpd_arg_find(url, "apply", tmp);
 	if (ret > 0) {
+		/* ARP announcements period (minutes); 0 = default; applied at once, saved with the config */
+		ret = httpd_arg_find(url, "arp", tmp);
+		if (ret > 0) {
+			int m = atoi(tmp);
+			config_get_state()->cfg.arp_period = (m >= 1 && m <= 1440) ? m : 0;
+		}
+
 		ret = httpd_arg_find(url, "dhcp", tmp);
 		if (ret > 0) {
 			dhcp = 1;
@@ -239,7 +246,7 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 	} 
 	
 	sprintf(rsp, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
-					dhcp ? "checked": "", ip, mask, gw, dns);
+					dhcp ? "checked": "", ip, mask, gw, dns, arp_period_minutes());
 }
 
 
